@@ -3,12 +3,14 @@
 Contract
 --------
 ``FIELDS``
-    The names a summary normally carries.
-``build(answers, truth=None, metrics=None) -> dict``
-    Build a short summary for ``answers``.
+    The 18 names a summary carries, no more and no less.
+``build(answers, truth=None, metrics=None, *, state=None, snapshot=b"") -> dict``
+    Build the operational summary for one intake/query run.
 """
 
 from __future__ import annotations
+
+import hashlib
 
 FIELDS = ('spawns', 'kept', 'dropped', 'dropped_by_reason', 'queries', 'answered', 'refused', 'matched', 'match_share', 'intake_cost', 'index_cost', 'probe_cost', 'reads', 'warm', 'cold', 'cells', 'digest', 'bytes')
 
@@ -32,17 +34,41 @@ DIGEST = FIELDS[16]
 BYTES = FIELDS[17]
 
 
-def build(answers, truth=None, metrics=None):
-    """Build the operational summary for ``answers``."""
+def build(answers, truth=None, metrics=None, *, state=None, snapshot=b""):
+    """Build the 18-field summary for one run."""
     metrics = metrics or {}
-    summary = {
+    state = state or {}
+    truth = truth or {}
+
+    matched = 0
+    for hit in answers:
+        wanted = truth.get(hit.get("rid"))
+        if wanted is None:
+            continue
+        if int(hit["total"]) == int(wanted[0]) and list(hit["head"]) == list(wanted[1]):
+            matched += 1
+    compared = sum(1 for hit in answers if truth.get(hit.get("rid")) is not None)
+    share = (float(matched) / compared) if compared else 0.0
+
+    digest = hashlib.sha256(snapshot).hexdigest()
+
+    return {
+        SEEN: int(state.get("rows_seen", 0)),
+        KEPT: int(state.get("accepted", 0)),
+        DISCARDED: int(state.get("rejected", 0)),
+        REASONS: dict(state.get("reasons", {})),
+        PROBES: int(state.get("requests_seen", 0)),
         ANSWERED: len(answers),
+        REFUSED: int(state.get("requests_refused", 0)),
+        MATCHED: matched,
+        SHARE: share,
+        INTAKE: int(metrics.get("ingest_ops", 0)),
+        INDEX_COST: int(metrics.get("index_ops", 0)),
+        PROBE_COST: int(metrics.get("query_ops", 0)),
+        READS: int(metrics.get("index_reads", 0)),
         WARM: int(metrics.get("cache_hits", 0)),
         COLD: int(metrics.get("cache_misses", 0)),
-        DIGEST: "",
-        BYTES: 0,
+        KEYS_FIELD: int(state.get("cells", 0)),
+        DIGEST: digest,
+        BYTES: len(snapshot),
     }
-    summary[MATCHED] = len(answers)
-    summary[SHARE] = 0.0
-
-    return summary
